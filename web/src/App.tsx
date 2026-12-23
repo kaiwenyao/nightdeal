@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Me, Snapshot } from './types'
 import GameView from './GameView'
+import { AVATARS, BEAST_NAMES, Beast, Crest, RoundTable } from './Heraldry'
 
-const AVATARS = ['🦉', '🦊', '🦁', '🐺', '🦅', '🐉', '🦄', '🐯', '🐸', '🐼', '🦌', '🐱', '🐨', '🦜', '🐢', '🐙']
 const NICKNAMES = [
   '银盔骑士', '渡鸦旅人', '晨曦游侠', '红袍术士', '孤狼猎手', '铁盾卫士', '林间射手', '星光贤者',
   '白鸽信使', '黑曜剑客', '远山樵夫', '湖畔吟者', '风语者', '龙焰学徒', '雾都侦探', '琥珀商人',
@@ -30,6 +30,8 @@ export default function App() {
   const [nickInput, setNickInput] = useState(randomNick)
   const [avInput, setAvInput] = useState(randomAvatar)
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [authRetrying, setAuthRetrying] = useState(false)
 
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectRef = useRef<number | null>(null)
@@ -37,6 +39,8 @@ export default function App() {
   const probeTimerRef = useRef<number | null>(null)
   const connectTimerRef = useRef<number | null>(null)
   const errorTimerRef = useRef<number | null>(null)
+  const roomCodeRef = useRef('')
+  const leavingRef = useRef(false)
 
   const showError = useCallback((msg: string) => {
     setError(msg)
@@ -89,8 +93,16 @@ export default function App() {
           const data: Snapshot = msg.data
           ;(window as unknown as { __avalonState?: Snapshot }).__avalonState = data
           setSnap(data)
+          // 房间突然没了又不是自己点的离开：告诉玩家，而不是默默跳回首页
+          const code = data.room?.code ?? ''
+          if (!code && roomCodeRef.current && !leavingRef.current) {
+            setNotice(`你已不在房间 ${roomCodeRef.current}，可能被房主移出了。`)
+          } else if (code) setNotice('')
+          if (!code) leavingRef.current = false
+          roomCodeRef.current = code
           if (data.me) setMe(data.me)
         } else if (msg.type === 'error') {
+          leavingRef.current = false
           showError(msg.message || '操作被拒绝')
         }
       } catch {
@@ -131,15 +143,24 @@ export default function App() {
   }, [connectWS])
 
   useEffect(() => {
-    fetch('/api/me', { credentials: 'same-origin' })
-      .then(async (r) => {
-        if (r.ok) {
-          const d = await r.json()
-          setMe(d.user)
-        }
-      })
-      .catch(() => {})
-      .finally(() => setAuthChecked(true))
+    let timer = 0
+    let stopped = false
+    // 只有服务端明确说没有会话才显示进入页；断网或 5xx 一直重试，避免老玩家被当成新人改了昵称
+    async function restore() {
+      try {
+        const r = await fetch('/api/me', { credentials: 'same-origin' })
+        if (stopped) return
+        if (r.ok) setMe((await r.json()).user)
+        else if (r.status !== 401) throw new Error(String(r.status))
+        setAuthChecked(true)
+      } catch {
+        if (stopped) return
+        setAuthRetrying(true)
+        timer = window.setTimeout(restore, 2000)
+      }
+    }
+    void restore()
+    return () => { stopped = true; window.clearTimeout(timer) }
   }, [])
 
   const userId = me?.id
@@ -185,6 +206,7 @@ export default function App() {
       showError('连接尚未恢复，请稍候再试')
       return
     }
+    if ((obj as { type?: string })?.type === 'leave_room') leavingRef.current = true
     ws.send(JSON.stringify(obj))
     if ((obj as { type?: string })?.type !== 'ping') {
       // 非 ping 操作 5s 内无任何服务端回应视为可能未送达；连续点击不推迟计时，绝不自动重发
@@ -219,52 +241,27 @@ export default function App() {
   }
 
   if (!authChecked) {
-    return <div className="page loading-page">正在进入阿瓦隆…</div>
+    return <div className="loading-page" role="status">{authRetrying ? '正在恢复连接' : '正在进入阿瓦隆'}</div>
   }
 
   if (!me) {
     return (
-      <div className="page narrow">
-        <header className="hero">
-          <div className="crest">⚔️</div>
+      <div className="page">
+        <header className="banner enter-banner">
           <h1>阿瓦隆</h1>
-          <p>面对面面杀助手 · 发身份、投票、计分，讨论全当面</p>
+          <Crest seat={0} avatar={avInput} />
+          <p>发身份、投票、记任务交给手机，说谎和识破都在桌上。</p>
         </header>
-        {error && <div className="alert error" data-testid="error-banner" onClick={() => setError(null)}>{error}</div>}
-        <section className="card">
-          <h2>给自己起个代号</h2>
-          <label className="field-label">昵称</label>
-          <div className="row gap">
-            <input
-              aria-label="昵称"
-              value={nickInput}
-              maxLength={20}
-              onChange={(e) => setNickInput(e.target.value)}
-              placeholder="输入昵称"
-            />
-            <button type="button" className="icon-btn" title="随机昵称" aria-label="随机昵称" onClick={() => setNickInput(randomNick())}>🎲</button>
-          </div>
-          <label className="field-label">头像</label>
-          <div className="avatar-grid">
-            {AVATARS.map((a) => (
-              <button
-                type="button"
-                key={a}
-                className={`avatar-pick ${avInput === a ? 'selected' : ''}`}
-                onClick={() => setAvInput(a)}
-              >{a}</button>
-            ))}
-          </div>
-          <div className="row gap">
-            <button type="button" className="secondary grow" onClick={() => setAvInput(randomAvatar())}>🎲 换个头像</button>
-          </div>
+        <main className="sheet">
+          {error && <div className="notice error" data-testid="error-banner" role="alert" onClick={() => setError(null)}>{error}</div>}
+          <ProfileFields nick={nickInput} avatar={avInput} label="昵称" onNick={setNickInput} onAvatar={setAvInput} />
           <button
             type="button"
-            className="primary full big"
+            className="btn primary"
             disabled={busy || !nickInput.trim()}
             onClick={() => enterSession(nickInput.trim(), avInput)}
           >进入阿瓦隆</button>
-        </section>
+        </main>
       </div>
     )
   }
@@ -273,38 +270,75 @@ export default function App() {
   const game = snap?.game ?? null
 
   return (
-    <div className="page">
-      {error && <div className="alert error" data-testid="error-banner" role="alert" onClick={() => setError(null)}>{error}</div>}
-      {!connected && (
-        <div className="alert warn" data-testid="offline-banner">连接断开，正在自动重连…（座位与身份已保留）</div>
-      )}
+    <div className={`page ${room ? 'board-page' : ''}`}>
+      <div className="notices">
+        {error && <div className="notice error" data-testid="error-banner" role="alert" onClick={() => setError(null)}>{error}</div>}
+        {!connected && (
+          <div className="notice" data-testid="offline-banner">连接断开，正在自动重连。你的座位和身份都还在。</div>
+        )}
+      </div>
       {!room ? (
         <Home
           me={me}
+          notice={notice}
           onProfileSaved={(u) => setMe(u)}
           showError={showError}
-          onErrorClear={() => setError(null)}
           onRoomEntered={() => {
             // HTTP 进房后若 WS 已连，服务端会推送 state；这里也可主动 ping 触发同步
             connectWS()
           }}
         />
       ) : room.status === 'lobby' ? (
-        <Lobby me={me} room={room} connected={connected} send={send} />
+        <Lobby me={me} room={room} send={send} />
       ) : game ? (
-        <GameView me={me} room={room} game={game} connected={connected} send={send} />
+        <GameView me={me} room={room} game={game} send={send} />
       ) : (
-        <div className="loading-page">正在同步牌局…</div>
+        <div className="loading-page">正在同步牌局</div>
       )}
     </div>
   )
 }
 
-function Home({ me, onProfileSaved, showError, onRoomEntered }: {
+function ProfileFields({ nick, avatar, label, onNick, onAvatar }: {
+  nick: string
+  avatar: string
+  label: string
+  onNick: (v: string) => void
+  onAvatar: (v: string) => void
+}) {
+  return (
+    <>
+      <div className="field">
+        <label htmlFor="nick">昵称</label>
+        <div className="field-line">
+          <input id="nick" aria-label={label} value={nick} maxLength={20} placeholder="朋友认得出的名字" onChange={(e) => onNick(e.target.value)} />
+          <button type="button" className="btn-text" aria-label="随机昵称" onClick={() => onNick(randomNick())}>换一个</button>
+        </div>
+      </div>
+      <div className="field">
+        <span className="field-name">纹章</span>
+        <div className="beasts" role="group" aria-label="选择头像">
+          {AVATARS.map((a, i) => (
+            <button
+              type="button"
+              key={a}
+              className="beast"
+              aria-label={`头像 ${BEAST_NAMES[i]}`}
+              aria-pressed={avatar === a}
+              onClick={() => onAvatar(a)}
+            ><Beast avatar={a} /></button>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}
+
+function Home({ me, notice, onProfileSaved, showError, onRoomEntered }: {
   me: Me
+  notice: string
   onProfileSaved: (u: Me) => void
   showError: (m: string) => void
-  onErrorClear: () => void
   onRoomEntered: () => void
 }) {
   const [createPw, setCreatePw] = useState('')
@@ -342,6 +376,7 @@ function Home({ me, onProfileSaved, showError, onRoomEntered }: {
     const code = joinCode.trim()
     if (!/^\d{4}$/.test(code)) {
       setFormError('请输入 4 位数字房间号')
+      document.getElementById('join-code')?.focus()
       return
     }
     setBusy(true)
@@ -355,7 +390,14 @@ function Home({ me, onProfileSaved, showError, onRoomEntered }: {
       })
       const d = await r.json()
       if (!r.ok) {
-        setFormError(d.error || '进房失败')
+        const msg: string = d.error || '进房失败'
+        if (msg === '房间密码错误') {
+          setFormError(joinPw ? '房间密码错误，再问一下房主' : '这个房间要密码，问一下房主')
+          document.getElementById('join-pw')?.focus()
+        } else if (r.status === 404) {
+          setFormError(`没找到房间 ${code}，核对一下房间号`)
+          document.getElementById('join-code')?.focus()
+        } else setFormError(msg)
         return
       }
       window.history.replaceState(null, '', `/?room=${d.code}`)
@@ -367,84 +409,93 @@ function Home({ me, onProfileSaved, showError, onRoomEntered }: {
   }
 
   async function saveProfile() {
-    const r = await fetch('/api/me', {
-      method: 'PATCH',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nickname: nick, avatar }),
-    })
-    const d = await r.json()
-    if (r.ok) {
+    try {
+      const r = await fetch('/api/me', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nickname: nick.trim(), avatar }),
+      })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || '保存失败')
       onProfileSaved(d.user)
       setEditingProfile(false)
-    } else {
-      showError(d.error || '保存失败')
+    } catch (e) {
+      showError(e instanceof Error ? e.message : '保存失败')
     }
   }
 
   return (
-    <div className="stack">
-      <section className="card profile-bar">
-        <div className="row space-between center">
-          <div className="row gap center">
-            <span className="big-avatar">{me.avatar}</span>
-            <div>
-              <div className="muted small">当前身份</div>
-              <strong>{me.nickname}</strong>
-            </div>
-          </div>
-          <button type="button" className="text-btn" onClick={() => setEditingProfile(!editingProfile)}>{editingProfile ? '取消' : '编辑'}</button>
+    <>
+      <header className="banner home-banner">
+        <Crest seat={0} avatar={editingProfile ? avatar : me.avatar} />
+        <div className="home-who">
+          <h1>{me.nickname}</h1>
+          <button
+            type="button"
+            className="btn-text on-dark"
+            onClick={() => {
+              setNick(me.nickname)
+              setAvatar(me.avatar)
+              setEditingProfile(!editingProfile)
+            }}
+          >{editingProfile ? '取消修改' : '换昵称或纹章'}</button>
         </div>
+      </header>
+
+      <main className="sheet">
+        {notice && <div className="notice" data-testid="room-left-notice" role="status">{notice}</div>}
         {editingProfile && (
-          <div className="mt">
-            <div className="row gap">
-              <input aria-label="修改昵称" value={nick} onChange={(e) => setNick(e.target.value)} />
-              <button type="button" className="icon-btn" onClick={() => setNick(randomNick())}>🎲</button>
-            </div>
-            <div className="row gap wrap mt">
-              {AVATARS.map((a) => (
-                <button type="button" key={a} className={`avatar-pick small ${avatar === a ? 'selected' : ''}`} onClick={() => setAvatar(a)}>{a}</button>
-              ))}
-            </div>
-            <button type="button" className="primary mt" onClick={saveProfile}>保存资料</button>
-          </div>
+          <section className="section">
+            <ProfileFields nick={nick} avatar={avatar} label="修改昵称" onNick={setNick} onAvatar={setAvatar} />
+            <button type="button" className="btn secondary" disabled={!nick.trim()} onClick={saveProfile}>保存</button>
+          </section>
         )}
-      </section>
 
-      {formError && <div className="alert error" data-testid="form-error" onClick={() => setFormError('')}>{formError}</div>}
+        {formError && <div className="notice error" data-testid="form-error" role="alert" onClick={() => setFormError('')}>{formError}</div>}
 
-      <section className="card">
-        <h2>创建房间</h2>
-        <p className="muted small">建房后把 4 位房间号告诉身边的朋友，密码可选。</p>
-        <label className="field-label">房间密码（可选）</label>
-        <input aria-label="建房密码" type="text" value={createPw} onChange={(e) => setCreatePw(e.target.value)} placeholder="不设密码可留空" />
-        <button type="button" className="primary full big mt" disabled={busy} onClick={createRoom} data-testid="create-room-btn">🏠 创建房间</button>
-      </section>
+        <form className="section" onSubmit={(e) => { e.preventDefault(); void joinRoom() }}>
+          <h2>加入朋友的房间</h2>
+          <div className="join-fields">
+            <div className="field">
+              <label htmlFor="join-code">房间号</label>
+              <input
+                id="join-code"
+                aria-label="房间号"
+                className="code-input"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="4 位数字"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="join-pw">密码</label>
+              <input id="join-pw" aria-label="进房密码" type="password" autoComplete="off" value={joinPw} onChange={(e) => setJoinPw(e.target.value)} placeholder="没有就不填" />
+            </div>
+          </div>
+          <button type="submit" className="btn primary" disabled={busy} data-testid="join-room-btn">进入房间</button>
+        </form>
 
-      <section className="card">
-        <h2>加入房间</h2>
-        <label className="field-label">4 位房间号</label>
-        <input
-          aria-label="房间号"
-          className="code-input"
-          inputMode="numeric"
-          maxLength={4}
-          value={joinCode}
-          onChange={(e) => setJoinCode(e.target.value.replace(/\D/g, ''))}
-          placeholder="例如 1234"
-        />
-        <label className="field-label">房间密码（有密码时填写）</label>
-        <input aria-label="进房密码" type="password" value={joinPw} onChange={(e) => setJoinPw(e.target.value)} placeholder="无密码可留空" />
-        <button type="button" className="secondary full big mt" disabled={busy} onClick={joinRoom} data-testid="join-room-btn">进入房间</button>
-      </section>
-    </div>
+        <form className="section" onSubmit={(e) => { e.preventDefault(); void createRoom() }}>
+          <h2>自己开一桌</h2>
+          <div className="field">
+            <label htmlFor="create-pw">房间密码</label>
+            <input id="create-pw" aria-label="建房密码" type="text" autoComplete="off" maxLength={32} value={createPw} onChange={(e) => setCreatePw(e.target.value)} placeholder="不设就留空" />
+          </div>
+          <button type="submit" className="btn secondary" disabled={busy} data-testid="create-room-btn">创建房间</button>
+        </form>
+        <p className="credit">纹章图案来自 <a href="https://game-icons.net" target="_blank" rel="noreferrer">game-icons.net</a>（Lorc、Delapouite、Caro Asercion，CC BY 3.0，有改色）</p>
+      </main>
+    </>
   )
 }
 
-function Lobby({ me, room, connected, send }: {
+function Lobby({ me, room, send }: {
   me: Me
   room: Snapshot['room'] & {}
-  connected: boolean
   send: (o: unknown) => void
 }) {
   const isHost = room.host_id === me.id
@@ -452,9 +503,13 @@ function Lobby({ me, room, connected, send }: {
   const [pwEdit, setPwEdit] = useState('')
   const [dragId, setDragId] = useState<string | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
+  const [touchDrag, setTouchDrag] = useState({ x0: 0, y0: 0, dx: 0, dy: 0 })
+  const [pickedId, setPickedId] = useState<string | null>(null)
+  const [confirmLeave, setConfirmLeave] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   const [copyState, setCopyState] = useState<'' | 'ok' | 'fail'>('')
-  const [kickId, setKickId] = useState<string | null>(null)
-  // 原生拖放只适合鼠标；触屏用每行的 ⠿ 手柄拖动
+  const [confirmKick, setConfirmKick] = useState(false)
+  // 原生拖放只适合鼠标；触屏直接拖盾牌
   const [finePointer] = useState(() => window.matchMedia('(pointer: fine)').matches)
   const inviteLink = `${window.location.origin}/?room=${room.code}`
 
@@ -467,6 +522,7 @@ function Lobby({ me, room, connected, send }: {
     if (target !== null) dropOn(target)
     setDragId(null)
     setOverIdx(null)
+    setTouchDrag({ x0: 0, y0: 0, dx: 0, dy: 0 })
   }
 
   function toggleSetting(key: 'mordred' | 'oberon' | 'lady') {
@@ -488,10 +544,11 @@ function Lobby({ me, room, connected, send }: {
     if (!isHost || !dragId) return
     const order = room.players.map((p) => p.id)
     const from = order.indexOf(dragId)
+    setDragId(null)
+    setOverIdx(null)
     if (from < 0 || from === targetIdx) return
     order.splice(from, 1)
     order.splice(targetIdx, 0, dragId)
-    setDragId(null)
     send({ type: 'reorder_seats', user_ids: order })
   }
 
@@ -517,168 +574,208 @@ function Lobby({ me, room, connected, send }: {
 
   const offlineNames = room.players.filter((p) => !p.online).map((p) => p.nickname)
 
+  const count = room.players.length
+  const missing = Math.max(0, 5 - count)
+  const picked = room.players.find((p) => p.id === pickedId) ?? null
+  const pickedIndex = room.players.findIndex((p) => p.id === pickedId)
+  const canStart = missing === 0 && offlineNames.length === 0 && !room.config_warning
+
+  function pickSeat(id: string) {
+    setPickedId(pickedId === id ? null : id)
+    setConfirmKick(false)
+  }
+
   return (
-    <div className="stack">
-      <section className="card room-banner">
-        <div className="row space-between center">
-          <div>
-            <div className="muted small">房间号（当面念给朋友）</div>
-            <div className="room-code" data-testid="room-code">{room.code}</div>
-          </div>
-          <div className="col gap-end">
-            {room.has_password && <span className="badge gold">🔒 密码房</span>}
-            <button type="button" className="text-btn" onClick={copyLink}>复制邀请链接</button>
-          </div>
+    <>
+      <header className="banner lobby-banner">
+        <div>
+          <div className="banner-label">房间号{room.has_password && '，进房要密码'}</div>
+          <div className="room-code" data-testid="room-code">{room.code}</div>
         </div>
+        <button type="button" className="btn on-dark" onClick={copyLink}>复制邀请链接</button>
+      </header>
+
+      <main className="sheet board">
+        <div className="board-table">
         {copyState && (
-          <div className="mt" data-testid="invite-link">
-            <div className="small muted">{copyState === 'ok' ? '✅ 已复制，也可以手动复制：' : '浏览器不允许自动复制，请长按下方链接复制：'}</div>
-            <input aria-label="邀请链接" readOnly value={inviteLink} onFocus={(e) => e.currentTarget.select()} />
+          <div className="field" data-testid="invite-link">
+            <label htmlFor="invite">{copyState === 'ok' ? '链接已复制，发给朋友就能进' : '浏览器不让自动复制，请长按复制'}</label>
+            <input id="invite" aria-label="邀请链接" readOnly value={inviteLink} onFocus={(e) => e.currentTarget.select()} />
           </div>
         )}
-        <div className="muted small mt">在线状态、座位与设置实时同步 · {connected ? '已连接' : '重连中'}</div>
-      </section>
 
-      {room.config_warning && (
-        <div className="alert warn" data-testid="config-warning">⚠️ {room.config_warning}（仍可勾选，开局时会按人数与角色规则校验）</div>
-      )}
-      {s.lady && room.players.length < 7 && (
-        <div className="alert warn" data-testid="lady-warning">🧚 湖中仙女建议 7 人以上使用；当前 {room.players.length} 人也能开，由房主决定。</div>
-      )}
-
-      <section className="card">
-        <h2>座位顺序 <span className="muted small">（顺时针换队长，与现场围坐一致）</span></h2>
-        <ul className="seat-list" data-testid="seat-list">
-          {room.players.map((p, i) => (
-            <li
-              key={p.id}
-              className={`seat-item ${!p.online ? 'offline' : ''} ${dragId && overIdx === i ? 'drag-over' : ''}`}
-              draggable={isHost && finePointer}
-              data-seat-index={i}
-              data-testid={`seat-item-${p.id}`}
-              onDragStart={() => setDragId(p.id)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => dropOn(i)}
-            >
-              {isHost && (
+        <RoundTable
+          seats={room.players}
+          meId={me.id}
+          slots={5}
+          label="座位"
+          className="seat-list"
+          data-testid="seat-list"
+          renderSeat={(p, i, style) => {
+            const dragging = dragId === p.id && (touchDrag.dx !== 0 || touchDrag.dy !== 0)
+            return (
+              <button
+                type="button"
+                key={p.id}
+                className={`seat ${p.online ? '' : 'offline'} ${pickedId === p.id ? 'picked' : ''} ${p.id === me.id ? 'me' : ''} ${dragId && dragId !== p.id && overIdx === i ? 'drop-here' : ''} ${dragging ? 'dragging' : ''}`}
+                style={dragging ? { ...style, translate: `${touchDrag.dx}px ${touchDrag.dy}px` } : style}
+                disabled={!isHost}
+                aria-pressed={isHost ? pickedId === p.id : undefined}
+                draggable={isHost && finePointer}
+                data-seat-index={i}
+                data-testid={`seat-item-${p.id}`}
+                onClick={() => pickSeat(p.id)}
+                onDragStart={() => setDragId(p.id)}
+                onDragOver={(e) => { e.preventDefault(); setOverIdx(i) }}
+                onDragEnd={() => { setDragId(null); setOverIdx(null) }}
+                onDrop={() => dropOn(i)}
+              >
                 <span
-                  className="drag-handle"
-                  aria-hidden="true"
-                  data-testid={`seat-handle-${p.id}`}
+                  className={isHost ? 'seat-grip' : undefined}
+                  data-testid={isHost ? `seat-handle-${p.id}` : undefined}
                   onPointerDown={(e) => {
-                    if (e.pointerType === 'mouse') return
+                    if (!isHost || e.pointerType === 'mouse') return
                     e.currentTarget.setPointerCapture(e.pointerId)
                     setDragId(p.id)
-                    setOverIdx(i)
+                    setTouchDrag({ x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 })
                   }}
-                  onPointerMove={(e) => { if (e.pointerType !== 'mouse' && dragId === p.id) setOverIdx(seatIndexAt(e.clientX, e.clientY)) }}
-                  onPointerUp={(e) => { if (e.pointerType !== 'mouse' && dragId === p.id) endTouchDrag(seatIndexAt(e.clientX, e.clientY)) }}
+                  onPointerMove={(e) => {
+                    if (e.pointerType === 'mouse' || dragId !== p.id) return
+                    const dx = e.clientX - touchDrag.x0
+                    const dy = e.clientY - touchDrag.y0
+                    if (touchDrag.dx === 0 && touchDrag.dy === 0 && Math.hypot(dx, dy) < 8) return
+                    setTouchDrag({ ...touchDrag, dx, dy })
+                    setOverIdx(seatIndexAt(e.clientX, e.clientY))
+                  }}
+                  onPointerUp={(e) => {
+                    if (e.pointerType === 'mouse' || dragId !== p.id) return
+                    endTouchDrag(touchDrag.dx !== 0 || touchDrag.dy !== 0 ? seatIndexAt(e.clientX, e.clientY) : null)
+                  }}
                   onPointerCancel={(e) => { if (e.pointerType !== 'mouse') endTouchDrag(null) }}
-                >⠿</span>
-              )}
-              <span className="seat-no">{p.seat}</span>
-              <span className="avatar">{p.avatar}</span>
-              <div className="grow">
-                <div className="name-line">
-                  <span>{p.nickname}</span>
-                  {p.id === room.host_id && <span className="host-tag">👑 房主</span>}
-                  {p.id === me.id && <span className="me-tag">我</span>}
-                </div>
-                <div className="small muted">{p.online ? '🟢 在线' : '⚪ 已离线（座位保留）'}</div>
+                >
+                  <Crest seat={p.seat} avatar={p.avatar} />
+                </span>
+                <span className="seat-no">{p.seat}</span>
+                <span className="seat-name">{p.nickname}</span>
+                {(!p.online || p.id === room.host_id) && <span className="seat-sub">{!p.online ? '已离线' : '房主'}</span>}
+              </button>
+            )
+          }}
+        >
+          <strong className="centre-title">{missing > 0 ? `还差 ${missing} 人` : offlineNames.length > 0 ? `${offlineNames.length} 人离线` : `${count} 人到齐`}</strong>
+          <span>{missing > 0 ? '5 到 10 人可以开局' : isHost ? '点或拖动盾牌，排成现场的坐法' : '座位顺序就是轮流当队长的顺序'}</span>
+        </RoundTable>
+
+        {isHost && picked && (
+          <div className="seat-tools" data-testid="seat-tools">
+            <strong>{picked.seat} 号 {picked.nickname}</strong>
+            {confirmKick ? (
+              <div className="tool-row">
+                <button type="button" className="btn danger small" data-testid={`kick-confirm-${picked.id}`} onClick={() => { send({ type: 'kick_player', target_id: picked.id }); setConfirmKick(false); setPickedId(null) }}>确认移出</button>
+                <button type="button" className="btn small" data-testid={`kick-cancel-${picked.id}`} onClick={() => setConfirmKick(false)}>取消</button>
               </div>
-              {isHost && (
-                <div className="row gap-xs seat-ops">
-                  <button type="button" className="mini-btn" aria-label={`左移 ${p.nickname}`} onClick={() => moveSeat(i, -1)} disabled={i === 0}>←</button>
-                  <button type="button" className="mini-btn" aria-label={`右移 ${p.nickname}`} onClick={() => moveSeat(i, 1)} disabled={i === room.players.length - 1}>→</button>
-                  {p.id !== me.id && kickId !== p.id && (
-                    <button type="button" className="mini-btn danger-text" data-testid={`kick-${p.id}`} onClick={() => setKickId(p.id)}>移除</button>
-                  )}
-                </div>
-              )}
-              {isHost && p.id !== me.id && kickId === p.id && (
-                <div className="kick-confirm-row">
-                  <span className="tiny muted">确认将 {p.nickname} 移出房间？</span>
-                  <button type="button" className="danger small-btn" data-testid={`kick-confirm-${p.id}`} onClick={() => { send({ type: 'kick_player', target_id: p.id }); setKickId(null) }}>确认移除</button>
-                  <button type="button" className="mini-btn" data-testid={`kick-cancel-${p.id}`} onClick={() => setKickId(null)}>取消</button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        <p className="muted small">共 {room.players.length} 人 · 需要 5–10 人开局 {isHost ? '（房主可拖动或用箭头排座）' : ''}</p>
-      </section>
-
-      <section className="card">
-        <h2>可选角色与规则</h2>
-        <SettingToggle
-          label="莫德雷德"
-          desc="梅林看不到他。5–6 人局替换莫甘娜，7 人以上替换普通爪牙。"
-          checked={s.mordred}
-          disabled={!isHost}
-          onToggle={() => toggleSetting('mordred')}
-        />
-        <SettingToggle
-          label="奥伯伦"
-          desc="互不知道同伙的独立坏人；梅林能看到他（替换普通爪牙，需 7 人以上）。"
-          checked={s.oberon}
-          disabled={!isHost || (room.players.length < 7 && !s.oberon)}
-          onToggle={() => toggleSetting('oberon')}
-          disabledNote={room.players.length < 7 ? (s.oberon ? '人数不足 7 人，请关闭后开局' : '需 7 人以上有空位') : ''}
-        />
-        <SettingToggle
-          label="湖中仙女"
-          desc="第 2、3、4 轮任务后查验一人阵营并传递仙女，用过不能再被查。"
-          checked={s.lady}
-          disabled={!isHost}
-          onToggle={() => toggleSetting('lady')}
-        />
-
-        {isHost && (
-          <div className="mt password-box">
-            <label className="field-label">房间密码（{room.has_password ? '当前已设置' : '当前无密码'}）</label>
-            <div className="row gap">
-              <input aria-label="修改房间密码" value={pwEdit} onChange={(e) => setPwEdit(e.target.value)} placeholder="输入新密码，留空并保存则取消密码" />
-              <button type="button" className="secondary" onClick={() => { send({ type: 'update_settings', password: pwEdit }); setPwEdit('') }}>保存密码</button>
-            </div>
+            ) : (
+              <div className="tool-row">
+                <button type="button" className="btn small" aria-label={`左移 ${picked.nickname}`} onClick={() => moveSeat(pickedIndex, -1)} disabled={pickedIndex === 0}>往前一位</button>
+                <button type="button" className="btn small" aria-label={`右移 ${picked.nickname}`} onClick={() => moveSeat(pickedIndex, 1)} disabled={pickedIndex === count - 1}>往后一位</button>
+                {picked.id !== me.id && (
+                  <button type="button" className="btn small danger-text" data-testid={`kick-${picked.id}`} onClick={() => setConfirmKick(true)}>移出房间</button>
+                )}
+              </div>
+            )}
           </div>
         )}
-      </section>
 
-      {offlineNames.length > 0 && (
-        <div className="alert warn" data-testid="offline-start-warning">
-          {isHost
-            ? `⚠️ 玩家 ${offlineNames.join('、')} 当前离线。房主可等待其重连，或用「移除」将其移出房间后再开始游戏。`
-            : `⚠️ 玩家 ${offlineNames.join('、')} 当前离线，需等待其上线后才能开始游戏。`}
-        </div>
-      )}
-
-      <div className="action-row">
-        {isHost ? (
-          <button type="button" className="primary big grow" data-testid="start-game-btn" disabled={offlineNames.length > 0} onClick={() => send({ type: 'start_game' })}>
-            ⚔️ 开始游戏（{room.players.length} 人）
-          </button>
-        ) : (
-          <div className="waiting-banner grow">等待房主开始游戏…</div>
+        {offlineNames.length > 0 && (
+          <div className="notice" data-testid="offline-start-warning">
+            {offlineNames.join('、')} 离线了，{isHost ? '等人回来，或点盾牌移出房间，才能开局。' : '等人回来才能开局。'}
+          </div>
         )}
-        <button type="button" className="danger-outline" onClick={() => send({ type: 'leave_room' })}>离开房间</button>
-      </div>
-    </div>
+
+        </div>
+        <div className="board-side">
+        <section className="section">
+          <h2>可选角色</h2>
+          <SettingToggle
+            label="莫德雷德"
+            desc="坏人，梅林看不到他。5–6 人局替换莫甘娜，7 人起替换爪牙。"
+            checked={s.mordred}
+            readOnly={!isHost}
+            disabled={!isHost}
+            onToggle={() => toggleSetting('mordred')}
+          />
+          <SettingToggle
+            label="奥伯伦"
+            desc={count < 7 ? (s.oberon ? '要 7 人以上才能用，请先关掉。' : '坏人，和同伙互不相识。7 人以上才能用。') : '坏人，和同伙互不相识，但梅林看得到他。替换爪牙。'}
+            checked={s.oberon}
+            readOnly={!isHost}
+            disabled={!isHost || (count < 7 && !s.oberon)}
+            onToggle={() => toggleSetting('oberon')}
+          />
+          <SettingToggle
+            label="湖中仙女"
+            desc="第 2、3、4 轮任务后，持有人查一人的阵营，再把仙女交给对方。"
+            checked={s.lady}
+            readOnly={!isHost}
+            disabled={!isHost}
+            onToggle={() => toggleSetting('lady')}
+          />
+          {s.lady && count >= 5 && count < 7 && (
+            <p className="hint" data-testid="lady-warning">湖中仙女更适合 7 人以上，{count} 人也能开。</p>
+          )}
+          {room.config_warning && missing === 0 && (
+            <div className="notice" data-testid="config-warning">{room.config_warning}</div>
+          )}
+        </section>
+
+        {isHost && (
+          <section className="section">
+            <div className="field">
+              <label htmlFor="room-pw">房间密码（{room.has_password ? '已设置' : '没有设'}）</label>
+              <div className="field-line">
+                <input id="room-pw" aria-label="修改房间密码" autoComplete="off" maxLength={32} value={pwEdit} onChange={(e) => setPwEdit(e.target.value)} placeholder={room.has_password ? '留空保存就取消密码' : '输入新密码'} />
+                <button type="button" className="btn-text" disabled={!pwEdit && !room.has_password} onClick={() => { send({ type: 'update_settings', password: pwEdit }); setPwEdit('') }}>{!pwEdit && room.has_password ? '取消密码' : '保存'}</button>
+              </div>
+            </div>
+          </section>
+        )}
+        </div>
+      </main>
+
+      <footer className="dock">
+        {confirmLeave ? (
+          <div className="dock-row">
+            <button type="button" className="btn danger" data-testid="leave-confirm-btn" disabled={leaving} onClick={() => { setLeaving(true); window.setTimeout(() => setLeaving(false), 1500); send({ type: 'leave_room' }) }}>确认离开</button>
+            <button type="button" className="btn" onClick={() => setConfirmLeave(false)}>留下</button>
+          </div>
+        ) : (
+          <div className="dock-row">
+            <button type="button" className="btn quiet" onClick={() => setConfirmLeave(true)}>离开房间</button>
+            {isHost ? (
+              <button type="button" className="btn primary grow" data-testid="start-game-btn" disabled={!canStart} onClick={() => send({ type: 'start_game' })}>开始游戏</button>
+            ) : (
+              <p className="dock-wait grow">等房主开始游戏</p>
+            )}
+          </div>
+        )}
+      </footer>
+    </>
   )
 }
 
-function SettingToggle({ label, desc, checked, disabled, onToggle, disabledNote }: {
+function SettingToggle({ label, desc, checked, disabled, readOnly, onToggle }: {
   label: string
   desc: string
   checked: boolean
   disabled: boolean
+  readOnly: boolean
   onToggle: () => void
-  disabledNote?: string
 }) {
   return (
-    <div className={`setting-row ${disabled ? 'disabled' : ''}`}>
+    <div className={`setting ${disabled ? 'locked' : ''}`}>
       <div className="grow">
-        <div className="setting-title">{label}{disabledNote && <span className="muted small">（{disabledNote}）</span>}</div>
-        <div className="muted small">{desc}</div>
+        <strong>{label}</strong>
+        <p>{desc}</p>
       </div>
       <button
         type="button"
@@ -686,11 +783,9 @@ function SettingToggle({ label, desc, checked, disabled, onToggle, disabledNote 
         aria-checked={checked}
         aria-label={label}
         disabled={disabled}
-        className={`switch ${checked ? 'on' : ''}`}
+        className={readOnly ? 'switch-text' : 'switch'}
         onClick={onToggle}
-      >
-        <span className="knob" />
-      </button>
+      >{readOnly && (checked ? '已启用' : '未启用')}</button>
     </div>
   )
 }
