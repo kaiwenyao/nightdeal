@@ -406,11 +406,11 @@ export default function GameView({ me, room, game, connected, send }: {
             ))}
           </div>
           {isHost ? (
-            <button type="button" className="primary big full mt" data-testid="back-lobby-btn" onClick={() => send({ type: 'back_to_lobby' })}>回到大厅 · 再来一局</button>
+            <button type="button" className="primary big full mt" disabled={actionLocked} data-testid="back-lobby-btn" onClick={() => send({ type: 'back_to_lobby' })}>回到大厅 · 再来一局</button>
           ) : (
             <p className="muted small center-text mt">房主可点击“回到大厅”带大家开始下一局，你也可以直接离开房间。</p>
           )}
-          <button type="button" className="secondary full" data-testid="leave-finished-btn" onClick={() => send({ type: 'leave_room' })}>离开房间</button>
+          <button type="button" className="secondary full" disabled={actionLocked} data-testid="leave-finished-btn" onClick={() => send({ type: 'leave_room' })}>离开房间</button>
         </section>
       )}
 
