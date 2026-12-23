@@ -1,0 +1,9 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!web/
+web/node_modules/
+web/dist/
+**/.DS_Store

@@ -24,10 +24,11 @@ import (
 const SessionCookie = "avalon_session"
 
 type Config struct {
-	HostTimeout  time.Duration // 房主离线多久转移，默认 30s
-	StaticDir    string        // 前端构建产物目录，默认 web/dist
-	PingInterval time.Duration // 服务端心跳间隔，默认 10s
-	PingTimeout  time.Duration // 心跳无响应多久判定断线，默认 5s
+	HostTimeout    time.Duration // 房主离线多久转移，默认 30s
+	StaticDir      string        // 前端构建产物目录，默认 web/dist
+	PingInterval   time.Duration // 服务端心跳间隔，默认 10s
+	PingTimeout    time.Duration // 心跳无响应多久判定断线，默认 5s
+	TrustedProxies []string      // 可信反向代理网段；为空表示直连，不信任任何转发头
 }
 
 type AuthUser struct {
@@ -89,8 +90,9 @@ func hashSecret(raw string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func setSessionCookie(c *gin.Context, raw string) {
-	secure := c.Request.TLS != nil
+func (s *Server) setSessionCookie(c *gin.Context, raw string) {
+	secure := c.Request.TLS != nil ||
+		(len(s.cfg.TrustedProxies) > 0 && c.GetHeader("X-Forwarded-Proto") == "https")
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(SessionCookie, raw, 30*24*3600, "/", "", secure, true)
 }
@@ -146,12 +148,18 @@ var defaultAvatars = []string{"🦉", "🦊", "🦁", "🐺", "🦅", "🐉", "�
 func (s *Server) Router() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil) // 直连部署，不信任 X-Forwarded-For，避免伪造 IP 绕过限流
+	// 默认不信任 X-Forwarded-For，避免伪造 IP 绕过密码限流；放在反向代理后面时需配置可信网段
+	if err := r.SetTrustedProxies(s.cfg.TrustedProxies); err != nil {
+		log.Printf("invalid trusted proxies, ignoring: %v", err)
+		s.cfg.TrustedProxies = nil
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Recovery())
 	r.Use(func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	})
 
+	r.GET("/api/health", s.handleHealth)
 	r.POST("/api/session", s.handleCreateSession)
 	r.GET("/api/me", s.handleGetMe)
 	r.PATCH("/api/me", s.handlePatchMe)
@@ -181,6 +189,17 @@ func (s *Server) Router() *gin.Engine {
 		c.File(index)
 	})
 	return r
+}
+
+// handleHealth 供容器与 K8s 就绪探针使用，数据库不可用时返回 503。
+func (s *Server) handleHealth(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.pool.Ping(ctx); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
 func (s *Server) handleCreateSession(c *gin.Context) {
@@ -233,7 +252,7 @@ func (s *Server) handleCreateSession(c *gin.Context) {
 		jsonError(c, 500, "创建玩家失败")
 		return
 	}
-	setSessionCookie(c, raw)
+	s.setSessionCookie(c, raw)
 	c.JSON(200, gin.H{"user": u, "room_code": ""})
 }
 

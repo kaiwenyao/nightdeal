@@ -1,12 +1,12 @@
-# 阿瓦隆 · 线下面杀助手（本地版）
+# NightDeal · 阿瓦隆线下面杀助手
 
-按《阿瓦隆网站开发计划》实现的纯本地多人实时阿瓦隆辅助网站：免注册发身份、房间与密码、组队投票、秘密出任务牌、湖中仙女、刺杀梅林与计分，讨论全部当面进行。**不上云、无需账号**，局域网内手机打开本机 IP 即可一起玩。
+按《阿瓦隆网站开发计划》实现的纯本地多人实时阿瓦隆辅助网站：免注册发身份、房间与密码、组队投票、秘密出任务牌、湖中仙女、刺杀梅林与计分，讨论全部当面进行。无需账号，手机打开网页即可一起玩。前端和后端在同一个仓库，打包成一个容器。
 
 ## 技术栈
 
 - 后端：Go + Gin + `coder/websocket` + PostgreSQL（`pgx/v5`，事务 + `SELECT … FOR UPDATE` + 联合主键）
 - 前端：React + TypeScript + Vite（由 Go 单进程直接托管静态文件）
-- 数据库：本地 PostgreSQL 17（`docker-compose.yml`）
+- 数据库：PostgreSQL 17（`docker-compose.yml`）
 
 ## 本地一键运行
 
@@ -27,6 +27,27 @@ docker compose up -d postgres
 go build -o avalon-server ./cmd/server
 ./avalon-server   # 默认端口 8080，可用 PORT 覆盖；默认 DB 地址可用 DATABASE_URL 覆盖
 ```
+
+## Docker 运行
+
+一个镜像同时包含 Go 后端和前端页面，数据库单独一个容器：
+
+```bash
+docker compose up -d --build   # 打开 http://localhost:8080
+```
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATABASE_URL` | 本地开发库 | PostgreSQL 连接串，启动时自动建表；**必须用独立的库**，不能和旧版 NestJS 后端共用（表名相同、结构不同） |
+| `PORT` | `8080` | 监听端口 |
+| `TRUSTED_PROXIES` | 空 | 放在 HTTPS 反向代理后面时填代理网段（逗号分隔，如 `10.42.0.0/16`），用于识别真实 IP 和给 Cookie 加 `Secure` |
+| `HOST_TRANSFER_TIMEOUT` | `30s` | 房主离线多久后转移 |
+
+健康检查：`GET /api/health`（数据库不可用时返回 503）。
+
+## CI/CD
+
+`Jenkinsfile` 在 `docker-builder` 节点上依次跑格式检查、测试、前端构建，然后构建镜像并推送到 `ghcr.io/kaiwenyao/nightdeal:<commit 短 SHA>`。main 分支还会更新 k3s-home 的 `apps/nightdeal/deployment.yaml`；只有该清单已经使用 `ghcr.io/kaiwenyao/nightdeal` 镜像时才会改，否则跳过。
 
 ## 玩法要点（与计划书一致）
 

@@ -102,13 +102,13 @@ func BuildGameView(g *Game, viewerID string, online func(string) bool) map[strin
 			}
 		}
 		resolvedProposals = append(resolvedProposals, map[string]any{
-			"round":     pr.Round,
-			"attempt":   pr.Attempt,
-			"leader_id": pr.LeaderID,
+			"round":      pr.Round,
+			"attempt":    pr.Attempt,
+			"leader_id":  pr.LeaderID,
 			"member_ids": pr.MemberIDs,
-			"result":    pr.Result,
-			"approves":  approves,
-			"votes":     votesCopy,
+			"result":     pr.Result,
+			"approves":   approves,
+			"votes":      votesCopy,
 		})
 	}
 
@@ -208,18 +208,18 @@ func BuildGameView(g *Game, viewerID string, online func(string) bool) map[strin
 				label = "坏人"
 			}
 			myChecks = append(myChecks, map[string]any{
-				"round":          lc.Round,
-				"target_id":      lc.TargetID,
-				"target_name":    name,
-				"faction":        lc.Faction,
-				"faction_label":  label,
+				"round":         lc.Round,
+				"target_id":     lc.TargetID,
+				"target_name":   name,
+				"faction":       lc.Faction,
+				"faction_label": label,
 			})
 		}
 		view["lady"] = map[string]any{
-			"enabled":        true,
-			"holder_id":      g.LadyHolderID,
+			"enabled":         true,
+			"holder_id":       g.LadyHolderID,
 			"inspectable_ids": inspectable,
-			"my_checks":      myChecks,
+			"my_checks":       myChecks,
 		}
 	}
 

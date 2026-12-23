@@ -193,3 +193,50 @@ func TestAvatarLengthLimited(t *testing.T) {
 		t.Fatalf("avatar length = %d, want 8", n)
 	}
 }
+
+func TestHealthAndProxyHeaders(t *testing.T) {
+	// 默认不信任转发头；配置可信代理后 HTTPS 请求的 Cookie 带 Secure，且按真实客户端 IP 限流
+	for _, trusted := range []bool{false, true} {
+		cfg := Config{}
+		if trusted {
+			cfg.TrustedProxies = []string{"127.0.0.0/8", "::1/128"}
+		}
+		_, ts := newTestServer(t, cfg)
+		r, err := http.Get(ts.URL + "/api/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("health = %d", r.StatusCode)
+		}
+
+		req, _ := http.NewRequest("POST", ts.URL+"/api/session", strings.NewReader(`{"nickname":"代理"}`))
+		req.Header.Set("X-Forwarded-Proto", "https")
+		r, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if got := r.Cookies()[0].Secure; got != trusted {
+			t.Fatalf("trusted=%v: cookie Secure=%v", trusted, got)
+		}
+
+		code := newTestUser(t, ts.URL, "房主").mustCreate("pw")
+		limited := false
+		for i := 0; i < pwMaxPerIP+1; i++ {
+			u := newTestUser(t, ts.URL, "客人")
+			req, _ := http.NewRequest("POST", ts.URL+"/api/rooms/"+code+"/join", strings.NewReader(`{"password":"bad"}`))
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1))
+			r, err := u.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Body.Close()
+			limited = limited || r.StatusCode == http.StatusTooManyRequests
+		}
+		if limited == trusted {
+			t.Fatalf("trusted=%v: IP limited=%v", trusted, limited)
+		}
+	}
+}

@@ -32,12 +32,12 @@ const (
 )
 
 const (
-	ActionConfirmRole     = "confirm_role"
-	ActionProposeTeam     = "propose_team"
-	ActionVoteTeam        = "vote_team"
-	ActionPlayQuestCard   = "play_quest_card"
-	ActionInspectPlayer   = "inspect_player"
-	ActionAssassinate     = "assassinate"
+	ActionConfirmRole   = "confirm_role"
+	ActionProposeTeam   = "propose_team"
+	ActionVoteTeam      = "vote_team"
+	ActionPlayQuestCard = "play_quest_card"
+	ActionInspectPlayer = "inspect_player"
+	ActionAssassinate   = "assassinate"
 )
 
 type Settings struct {
@@ -79,23 +79,23 @@ type LadyCheck struct {
 }
 
 type Game struct {
-	ID                string                       `json:"id"`
-	Phase             string                       `json:"phase"`
-	Round             int                          `json:"round"`
-	LeaderSeat        int                          `json:"leader_seat"`
-	RejectCount       int                          `json:"reject_count"`
-	Settings          Settings                     `json:"settings"`
-	Players           []Player                     `json:"players"`
-	LadyHolderID      string                       `json:"lady_holder_id"`
-	LadyUsedIDs       []string                     `json:"lady_used_ids"`
-	RoleConfirmedIDs  []string                     `json:"role_confirmed_ids"`
-	Proposals         []Proposal                   `json:"proposals"`
-	Quests            []QuestRecord                `json:"quests"`
-	QuestCards        map[int]map[string]bool      `json:"quest_cards"`
-	LadyChecks        []LadyCheck                  `json:"lady_checks"`
-	AssassinTargetID  string                       `json:"assassin_target_id"`
-	Winner            string                       `json:"winner"`
-	WinReason         string                       `json:"win_reason"`
+	ID               string                  `json:"id"`
+	Phase            string                  `json:"phase"`
+	Round            int                     `json:"round"`
+	LeaderSeat       int                     `json:"leader_seat"`
+	RejectCount      int                     `json:"reject_count"`
+	Settings         Settings                `json:"settings"`
+	Players          []Player                `json:"players"`
+	LadyHolderID     string                  `json:"lady_holder_id"`
+	LadyUsedIDs      []string                `json:"lady_used_ids"`
+	RoleConfirmedIDs []string                `json:"role_confirmed_ids"`
+	Proposals        []Proposal              `json:"proposals"`
+	Quests           []QuestRecord           `json:"quests"`
+	QuestCards       map[int]map[string]bool `json:"quest_cards"`
+	LadyChecks       []LadyCheck             `json:"lady_checks"`
+	AssassinTargetID string                  `json:"assassin_target_id"`
+	Winner           string                  `json:"winner"`
+	WinReason        string                  `json:"win_reason"`
 }
 
 type Action struct {
