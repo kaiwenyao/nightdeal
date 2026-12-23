@@ -9,6 +9,7 @@ import (
 	"math/big"
 	mathrand "math/rand"
 	"net/http"
+	"strings"
 	"time"
 
 	"avalon/internal/rules"
@@ -123,7 +124,13 @@ func (s *Server) createRoomForUser(ctx context.Context, userID string, password 
 			return "", "", err
 		}
 		if r.Status == "playing" {
-			return "", "", errors.New("你正在一局进行中的游戏里，请先结束或作废当前对局")
+			over, oerr := s.currentGameOverTx(ctx, tx, r)
+			if oerr != nil {
+				return "", "", oerr
+			}
+			if !over {
+				return "", "", errors.New("你正在一局进行中的游戏里，请先结束或作废当前对局")
+			}
 		}
 		if _, err := leaveLobbyRoomTx(ctx, tx, r.ID, userID); err != nil {
 			return "", "", err
@@ -232,7 +239,13 @@ func (s *Server) joinRoomForUser(ctx context.Context, userID, ip, code, password
 			return "", "", err
 		}
 		if old.Status == "playing" {
-			return "", "", &statusError{http.StatusConflict, "你正在另一局进行中的游戏里，无法加入其他房间"}
+			over, oerr := s.currentGameOverTx(ctx, tx, old)
+			if oerr != nil {
+				return "", "", oerr
+			}
+			if !over {
+				return "", "", &statusError{http.StatusConflict, "你正在另一局进行中的游戏里，无法加入其他房间"}
+			}
 		}
 		if _, err := leaveLobbyRoomTx(ctx, tx, old.ID, userID); err != nil {
 			return "", "", err
@@ -263,6 +276,18 @@ func (s *Server) joinRoomForUser(ctx context.Context, userID, ip, code, password
 		return "", "", err
 	}
 	return r.Code, leftRoomID, nil
+}
+
+// currentGameOverTx 判断房间当前对局是否已结束（调用方需已持有房间行锁）。
+func (s *Server) currentGameOverTx(ctx context.Context, tx pgx.Tx, r *roomRow) (bool, error) {
+	if r.Status != "playing" || r.CurrentGameID == nil {
+		return false, nil
+	}
+	var phase string
+	if err := tx.QueryRow(ctx, `SELECT phase FROM games WHERE id=$1`, *r.CurrentGameID).Scan(&phase); err != nil {
+		return false, err
+	}
+	return phase == rules.PhaseGameOver, nil
 }
 
 type statusError struct {
@@ -392,9 +417,9 @@ type wsMsg struct {
 	TargetID  string   `json:"target_id"`
 	Approve   bool     `json:"approve"`
 	Success   bool     `json:"success"`
-	Mordred   bool     `json:"mordred"`
-	Oberon    bool     `json:"oberon"`
-	Lady      bool     `json:"lady"`
+	Mordred   *bool    `json:"mordred"`
+	Oberon    *bool    `json:"oberon"`
+	Lady      *bool    `json:"lady"`
 	Password  *string  `json:"password"`
 	UserIDs   []string `json:"user_ids"`
 }
@@ -423,7 +448,17 @@ func (s *Server) handleRoomWSAction(ctx context.Context, userID string, m wsMsg)
 		if r.HostUserID != userID {
 			return nil, errors.New("只有房主可以修改房间设置")
 		}
-		sj, _ := json.Marshal(rules.Settings{Mordred: m.Mordred, Oberon: m.Oberon, Lady: m.Lady})
+		st := r.Settings
+		if m.Mordred != nil {
+			st.Mordred = *m.Mordred
+		}
+		if m.Oberon != nil {
+			st.Oberon = *m.Oberon
+		}
+		if m.Lady != nil {
+			st.Lady = *m.Lady
+		}
+		sj, _ := json.Marshal(st)
 		if m.Password != nil {
 			var pwHash any
 			if *m.Password != "" {
@@ -488,7 +523,13 @@ func (s *Server) handleRoomWSAction(ctx context.Context, userID string, m wsMsg)
 
 	case "leave_room":
 		if r.Status != "lobby" {
-			return nil, errors.New("游戏进行中不能离开房间；房主可作废本局让大家回大厅")
+			over, oerr := s.currentGameOverTx(ctx, tx, r)
+			if oerr != nil {
+				return nil, oerr
+			}
+			if !over {
+				return nil, errors.New("游戏进行中不能离开房间；房主可作废本局让大家回大厅")
+			}
 		}
 		if _, err := leaveLobbyRoomTx(ctx, tx, roomID, userID); err != nil {
 			return nil, err
@@ -498,6 +539,33 @@ func (s *Server) handleRoomWSAction(ctx context.Context, userID string, m wsMsg)
 		}
 		// 离开后给离开者也推送新状态（room=null）
 		s.sendStateToUser(ctx, userID)
+		return []string{roomID}, nil
+
+	case "kick_player":
+		if r.Status != "lobby" {
+			return nil, errors.New("游戏进行中不能踢出玩家")
+		}
+		if r.HostUserID != userID {
+			return nil, errors.New("只有房主可以踢出玩家")
+		}
+		if m.TargetID == userID {
+			return nil, errors.New("不能踢出自己")
+		}
+		var inRoom bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_players WHERE room_id=$1 AND user_id=$2)`, roomID, m.TargetID).Scan(&inRoom); err != nil {
+			return nil, err
+		}
+		if !inRoom {
+			return nil, errors.New("目标玩家不在房间中")
+		}
+		if _, err := leaveLobbyRoomTx(ctx, tx, roomID, m.TargetID); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		// 被踢者收到 room=null，其余人收到紧凑座位后的房间状态
+		s.sendStateToUser(ctx, m.TargetID)
 		return []string{roomID}, nil
 
 	case "start_game":
@@ -510,6 +578,15 @@ func (s *Server) handleRoomWSAction(ctx context.Context, userID string, m wsMsg)
 		gp, err := s.loadLobbyPlayersTx(ctx, tx, roomID)
 		if err != nil {
 			return nil, err
+		}
+		offline := []string{}
+		for _, p := range gp {
+			if !s.isUserOnline(p.ID) {
+				offline = append(offline, p.Nickname)
+			}
+		}
+		if len(offline) > 0 {
+			return nil, errors.New("以下玩家不在线，无法开始游戏：" + strings.Join(offline, "、"))
 		}
 		seedBytes := make([]byte, 8)
 		_, _ = rand.Read(seedBytes)
