@@ -104,3 +104,7 @@ E2E 会启动最多 10 个独立的 Chrome，真实点击页面打完 4 局（5�
 ## 历史
 
 本仓库原名 `nightdeal-backend`，是微信小程序的 NestJS 后端，现已停用。旧代码在提交 [`214f5d6`](https://github.com/kaiwenyao/nightdeal/tree/214f5d6) 及更早的历史里。
+
+## 许可证
+
+[MIT](LICENSE)
