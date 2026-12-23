@@ -98,6 +98,7 @@ E2E 会启动最多 10 个独立的 Chrome，真实点击页面打完 4 局（5�
 ### 发布流程
 
 1. 推送代码后，Jenkins 运行检查和测试，把镜像推送到 `ghcr.io/kaiwenyao/nightdeal:<commit 短 SHA>`。
+   只有 `cmd/`、`internal/`、`web/`、Go 依赖、`Dockerfile`、`.dockerignore` 或 `Jenkinsfile` 有改动时才构建；只改文档、截图、E2E 等会自动跳过，需要时可以在 Jenkins 手动构建。
 2. `main` 分支的构建会更新 k3s-home 仓库里的镜像版本。
 3. 在 Argo CD 里对 nightdeal 点 **Sync**，新版才会上线。
 
