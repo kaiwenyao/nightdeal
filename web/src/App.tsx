@@ -14,6 +14,12 @@ function randomNick() {
 function randomAvatar() {
   return AVATARS[Math.floor(Math.random() * AVATARS.length)]
 }
+function clearTimer(ref: { current: number | null }) {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current)
+    ref.current = null
+  }
+}
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
@@ -27,7 +33,9 @@ export default function App() {
 
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectRef = useRef<number | null>(null)
-  const lastMsgRef = useRef(0)
+  const ackTimerRef = useRef<number | null>(null)
+  const probeTimerRef = useRef<number | null>(null)
+  const connectTimerRef = useRef<number | null>(null)
   const errorTimerRef = useRef<number | null>(null)
 
   const showError = useCallback((msg: string) => {
@@ -36,20 +44,44 @@ export default function App() {
     errorTimerRef.current = window.setTimeout(() => setError(null), 6000)
   }, [])
 
-  const connectWS = useCallback(() => {
-    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+  const clearSocketTimers = useCallback(() => {
+    clearTimer(reconnectRef)
+    clearTimer(ackTimerRef)
+    clearTimer(probeTimerRef)
+    clearTimer(connectTimerRef)
+  }, [])
+
+  const connectWS = useCallback(function connect(force = false) {
+    if (!force && wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
       return
     }
+    clearSocketTimers()
+    const old = wsRef.current
+    wsRef.current = null
+    if (old) {
+      // 先摘除回调再关闭，旧连接的 close/message 不得覆盖新连接状态
+      old.onopen = old.onmessage = old.onclose = old.onerror = null
+      try { old.close() } catch { /* ignore */ }
+    }
+
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${proto}//${window.location.host}/ws`)
     wsRef.current = ws
+    // CONNECTING 卡死兜底
+    connectTimerRef.current = window.setTimeout(() => {
+      if (wsRef.current === ws && ws.readyState === WebSocket.CONNECTING) connect(true)
+    }, 5000)
 
     ws.onopen = () => {
-      lastMsgRef.current = Date.now()
+      if (wsRef.current !== ws) return
+      clearTimer(connectTimerRef)
       setConnected(true)
     }
     ws.onmessage = (ev) => {
-      lastMsgRef.current = Date.now()
+      if (wsRef.current !== ws) return
+      // 任何服务端消息都说明链路存活
+      clearTimer(ackTimerRef)
+      clearTimer(probeTimerRef)
       try {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'state') {
@@ -66,15 +98,31 @@ export default function App() {
     }
     ws.onclose = () => {
       if (wsRef.current !== ws) return // 已被新连接取代
+      clearSocketTimers()
       setConnected(false)
       wsRef.current = null
-      if (reconnectRef.current) window.clearTimeout(reconnectRef.current)
-      reconnectRef.current = window.setTimeout(() => connectWS(), 1200)
+      reconnectRef.current = window.setTimeout(() => connect(), 1200)
     }
     ws.onerror = () => {
       // onclose 会统一处理重连
     }
-  }, [showError])
+  }, [showError, clearSocketTimers])
+
+  const probeSocket = useCallback((timeoutMs: number) => {
+    const ws = wsRef.current
+    if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+      connectWS(true)
+      return
+    }
+    if (ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'ping' })) } catch { /* 超时后统一换连接 */ }
+    }
+    clearTimer(probeTimerRef)
+    probeTimerRef.current = window.setTimeout(() => {
+      probeTimerRef.current = null
+      if (wsRef.current === ws) connectWS(true)
+    }, timeoutMs)
+  }, [connectWS])
 
   useEffect(() => {
     fetch('/api/me', { credentials: 'same-origin' })
@@ -88,27 +136,42 @@ export default function App() {
       .finally(() => setAuthChecked(true))
   }, [])
 
-  useEffect(() => {
-    if (me) connectWS()
-  }, [me, connectWS])
+  const userId = me?.id
 
-  // 心跳保活
   useEffect(() => {
-    if (!me || !connected) return
+    if (userId) connectWS()
+  }, [userId, connectWS])
+
+  // 20s 心跳 + 切回前台/网络恢复时主动探测，3~4s 无回包即换新连接
+  useEffect(() => {
+    if (!userId) return
     const id = window.setInterval(() => {
-      const ws = wsRef.current
-      if (ws && Date.now() - lastMsgRef.current > 45000) {
-        // 两次心跳都没有回应：连接已假死，直接换新连接
-        wsRef.current = null
-        ws.close()
-        setConnected(false)
-        connectWS()
-        return
-      }
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }))
+      if (wsRef.current?.readyState === WebSocket.OPEN) probeSocket(4000)
     }, 20000)
-    return () => window.clearInterval(id)
-  }, [me, connected, connectWS])
+    const onVisible = () => { if (document.visibilityState === 'visible') probeSocket(3000) }
+    const onWake = () => probeSocket(3000)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('pageshow', onWake)
+    window.addEventListener('online', onWake)
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('pageshow', onWake)
+      window.removeEventListener('online', onWake)
+    }
+  }, [userId, probeSocket])
+
+  // 卸载时清理定时器与连接
+  useEffect(() => () => {
+    clearSocketTimers()
+    clearTimer(errorTimerRef)
+    const ws = wsRef.current
+    wsRef.current = null
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
+      try { ws.close() } catch { /* ignore */ }
+    }
+  }, [clearSocketTimers])
 
   const send = useCallback((obj: unknown) => {
     const ws = wsRef.current
@@ -117,7 +180,17 @@ export default function App() {
       return
     }
     ws.send(JSON.stringify(obj))
-  }, [showError])
+    if ((obj as { type?: string })?.type !== 'ping') {
+      // 非 ping 操作 5s 内无任何服务端回应视为可能未送达；绝不自动重发
+      clearTimer(ackTimerRef)
+      ackTimerRef.current = window.setTimeout(() => {
+        ackTimerRef.current = null
+        if (wsRef.current !== ws) return
+        showError('操作可能未送达，请检查网络后重试')
+        connectWS(true)
+      }, 5000)
+    }
+  }, [showError, connectWS])
 
   async function enterSession(nick: string, avatar: string) {
     setBusy(true)
@@ -374,6 +447,7 @@ function Lobby({ me, room, connected, send }: {
   const [dragId, setDragId] = useState<string | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
   const [copyState, setCopyState] = useState<'' | 'ok' | 'fail'>('')
+  const [kickId, setKickId] = useState<string | null>(null)
   // 原生拖放只适合鼠标；触屏用每行的 ⠿ 手柄拖动
   const [finePointer] = useState(() => window.matchMedia('(pointer: fine)').matches)
   const inviteLink = `${window.location.origin}/?room=${room.code}`
@@ -391,7 +465,7 @@ function Lobby({ me, room, connected, send }: {
 
   function toggleSetting(key: 'mordred' | 'oberon' | 'lady') {
     if (!isHost) return
-    send({ type: 'update_settings', mordred: s.mordred, oberon: s.oberon, lady: s.lady, [key]: !s[key] })
+    send({ type: 'update_settings', [key]: !s[key] })
   }
 
   function moveSeat(index: number, delta: number) {
@@ -434,6 +508,8 @@ function Lobby({ me, room, connected, send }: {
     }
     setCopyState(ok ? 'ok' : 'fail')
   }
+
+  const offlineNames = room.players.filter((p) => !p.online).map((p) => p.nickname)
 
   return (
     <div className="stack">
@@ -505,9 +581,19 @@ function Lobby({ me, room, connected, send }: {
                 <div className="small muted">{p.online ? '🟢 在线' : '⚪ 已离线（座位保留）'}</div>
               </div>
               {isHost && (
-                <div className="row gap-xs">
+                <div className="row gap-xs seat-ops">
                   <button type="button" className="mini-btn" aria-label={`左移 ${p.nickname}`} onClick={() => moveSeat(i, -1)} disabled={i === 0}>←</button>
                   <button type="button" className="mini-btn" aria-label={`右移 ${p.nickname}`} onClick={() => moveSeat(i, 1)} disabled={i === room.players.length - 1}>→</button>
+                  {p.id !== me.id && kickId !== p.id && (
+                    <button type="button" className="mini-btn danger-text" data-testid={`kick-${p.id}`} onClick={() => setKickId(p.id)}>移除</button>
+                  )}
+                </div>
+              )}
+              {isHost && p.id !== me.id && kickId === p.id && (
+                <div className="kick-confirm-row">
+                  <span className="tiny muted">确认将 {p.nickname} 移出房间？</span>
+                  <button type="button" className="danger small-btn" data-testid={`kick-confirm-${p.id}`} onClick={() => { send({ type: 'kick_player', target_id: p.id }); setKickId(null) }}>确认移除</button>
+                  <button type="button" className="mini-btn" data-testid={`kick-cancel-${p.id}`} onClick={() => setKickId(null)}>取消</button>
                 </div>
               )}
             </li>
@@ -546,15 +632,23 @@ function Lobby({ me, room, connected, send }: {
             <label className="field-label">房间密码（{room.has_password ? '当前已设置' : '当前无密码'}）</label>
             <div className="row gap">
               <input aria-label="修改房间密码" value={pwEdit} onChange={(e) => setPwEdit(e.target.value)} placeholder="输入新密码，留空并保存则取消密码" />
-              <button type="button" className="secondary" onClick={() => { send({ type: 'update_settings', mordred: s.mordred, oberon: s.oberon, lady: s.lady, password: pwEdit }); setPwEdit('') }}>保存密码</button>
+              <button type="button" className="secondary" onClick={() => { send({ type: 'update_settings', password: pwEdit }); setPwEdit('') }}>保存密码</button>
             </div>
           </div>
         )}
       </section>
 
+      {offlineNames.length > 0 && (
+        <div className="alert warn" data-testid="offline-start-warning">
+          {isHost
+            ? `⚠️ 玩家 ${offlineNames.join('、')} 当前离线。房主可等待其重连，或用「移除」将其移出房间后再开始游戏。`
+            : `⚠️ 玩家 ${offlineNames.join('、')} 当前离线，需等待其上线后才能开始游戏。`}
+        </div>
+      )}
+
       <div className="action-row">
         {isHost ? (
-          <button type="button" className="primary big grow" data-testid="start-game-btn" onClick={() => send({ type: 'start_game' })}>
+          <button type="button" className="primary big grow" data-testid="start-game-btn" disabled={offlineNames.length > 0} onClick={() => send({ type: 'start_game' })}>
             ⚔️ 开始游戏（{room.players.length} 人）
           </button>
         ) : (
