@@ -246,6 +246,7 @@ async function gameOne() {
 
     // 第 5 人离开后自动回到建房首页，再凭密码回来（leave_room 与重进）
     await players[4].page.getByRole('button', { name: '离开房间' }).click()
+    await players[4].page.getByTestId('leave-confirm-btn').click()
     await players[4].page.getByTestId('create-room-btn').waitFor({ timeout: 15000 })
     await joinRoom(players[4], code, 'mima88')
     await waitRoomCode(players[4], code)
@@ -302,8 +303,9 @@ async function gameOne() {
         const goodMember = players.find((p) => team.includes(p.userId))
         await goodMember.page.getByTestId('quest-fail-btn').click()
         await goodMember.page.getByTestId('quest-confirm-btn').click()
-        await goodMember.page.getByTestId('quest-hint').waitFor()
-        assert.doesNotMatch(await goodMember.page.getByTestId('quest-hint').textContent(), /好人/)
+        // 只清掉选择，不冒出任何好人专属的提示
+        await goodMember.page.locator('[data-testid="quest-fail-btn"][aria-pressed="false"]').waitFor()
+        assert.equal(await goodMember.page.getByTestId('quest-waiting').count(), 0, '好人的失败牌不应打出')
         assert.equal(await goodMember.page.getByTestId('error-banner').count(), 0, '好人确认失败不应出现 error-banner')
         const stillUnplayed = await getState(goodMember.page)
         assert.equal(stillUnplayed.game.my_quest_submitted, false, '好人点失败不应成功出牌')
@@ -320,7 +322,7 @@ async function gameOne() {
     const merlinId = uidByRole.merlin
     const assassinId = uidByRole.assassin
     const assassinP = players.find((p) => p.userId === assassinId)
-    const wrongTarget = (await getState(assassinP.page)).game.players.find((x) => x.id !== merlinId).id
+    const wrongTarget = (await getState(assassinP.page)).game.players.find((x) => x.id !== merlinId && x.id !== assassinId).id
     await assassinP.page.getByTestId(`assassin-pick-${wrongTarget}`).click()
     await assassinP.page.getByTestId('assassin-confirm-btn').click()
 
@@ -377,7 +379,7 @@ async function gameTwo() {
 
     await confirmAll(players)
 
-    // 第 1 轮：故意混入 1 坏人并出 1 张失败票 -> 任务失败，只公布 1 张失败
+    // 第 1 轮：故意混入 1 坏人并出 1 张失败牌 -> 任务失败，只公布 1 张失败
     let st = await getState(players[0].page)
     let team = pickTeamWithEvil(st, roleByUid, st.game.team_size, 1)
     await proposeAndVote(players, team, () => true)
@@ -386,7 +388,7 @@ async function gameTwo() {
     await playCards(players, (uid) => uid !== evilInTeam)
     await Promise.all(players.map((p) => waitPhase(p, 'propose')))
     const rec1 = await players[0].page.getByTestId('quest-record-1').textContent()
-    assert(rec1.includes('失败') && rec1.includes('1 张失败票'), `第1轮应为1张失败票: ${rec1}`)
+    assert(rec1.includes('失败') && rec1.includes('1 张失败牌'), `第1轮应为1张失败牌: ${rec1}`)
 
     // 第 2 轮：全好人队伍成功 -> 触发湖中仙女
     st = await getState(players[0].page)
@@ -405,6 +407,7 @@ async function gameTwo() {
     const holder1P = players.find((p) => p.userId === holder1)
     const target1 = ladyState.game.lady.inspectable_ids[0]
     await holder1P.page.getByTestId(`lady-inspect-${target1}`).click()
+    await holder1P.page.getByTestId('lady-confirm-btn').click()
     await Promise.all(players.map((p) => waitPhase(p, 'propose')))
     // 查验结果只出现在当时持有人页面
     const h1Check = await getState(holder1P.page)
@@ -415,9 +418,9 @@ async function gameTwo() {
     assert(!/好人|坏人/.test(await ladyCard.textContent()), '未按住时不应显示查验结果')
     await ladyCard.hover()
     await holder1P.page.mouse.down()
-    await ladyCard.getByText(expected1, { exact: true }).waitFor()
+    await holder1P.page.getByTestId('lady-sheet').getByText(expected1, { exact: true }).waitFor()
     await holder1P.page.mouse.up()
-    await ladyCard.getByText('按住这里查看').waitFor()
+    await ladyCard.getByText('按住查看').waitFor()
     const otherP = players.find((p) => p.userId !== holder1)
     assert.equal(await otherP.page.getByTestId('my-lady-results').count(), 0, '非持有人页面不应出现查验结果')
     const otherCheck = await getState(otherP.page)
@@ -436,9 +439,10 @@ async function gameTwo() {
     const inspectable2 = ladyState.game.lady.inspectable_ids
     assert(!inspectable2.includes(holder1), '用过仙女的人不能再被查')
     await holder2P.page.getByTestId(`lady-inspect-${inspectable2[0]}`).click()
+    await holder2P.page.getByTestId('lady-confirm-btn').click()
     await Promise.all(players.map((p) => waitPhase(p, 'propose')))
 
-    // 第 4 轮（7 人双失败轮 *）：只出 1 张失败票 -> 任务仍成功，累计 3 成功进入刺杀
+    // 第 4 轮（7 人双失败轮 *）：只出 1 张失败牌 -> 任务仍成功，累计 3 成功进入刺杀
     st = await getState(players[0].page)
     assert.equal(st.game.round, 4)
     assert(st.game.required_fails === 2, '第4轮应为双失败规则')
@@ -449,7 +453,7 @@ async function gameTwo() {
     await playCards(players, (uid) => uid !== evil4)
     await Promise.all(players.map((p) => waitPhase(p, 'assassinate')))
     const rec4 = await players[0].page.getByTestId('quest-record-4').textContent()
-    assert(rec4.includes('成功'), `第4轮 1 张失败票应成功: ${rec4}`)
+    assert(rec4.includes('成功'), `第4轮 1 张失败牌应成功: ${rec4}`)
     log('7 人第 4 轮双失败规则验证通过（1 张失败仍成功）')
 
     // 刺客刺中真正的梅林 -> 坏人翻盘获胜

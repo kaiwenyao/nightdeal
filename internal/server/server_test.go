@@ -198,6 +198,7 @@ func (w *wsTestConn) Latest() map[string]any {
 	return w.last
 }
 
+// WaitFor 只看最新状态：队列里可能还留着上一局的旧状态，拿来匹配会误以为新操作已生效。
 func (w *wsTestConn) WaitFor(desc string, timeout time.Duration, pred func(map[string]any) bool) map[string]any {
 	deadline := time.After(timeout)
 	for {
@@ -210,10 +211,7 @@ func (w *wsTestConn) WaitFor(desc string, timeout time.Duration, pred func(map[s
 		default:
 		}
 		select {
-		case s := <-w.states:
-			if pred(s) {
-				return s
-			}
+		case <-w.states: // 只当作“有新状态”的唤醒信号，回到循环开头检查最新状态
 		case <-time.After(30 * time.Millisecond):
 		}
 	}

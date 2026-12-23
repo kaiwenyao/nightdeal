@@ -169,7 +169,6 @@ async function scenarioA(browser) {
     assert.equal(await voter.page.getByTestId('quest-success-btn').getAttribute('aria-pressed'), 'false')
     assert.equal(await voter.page.getByTestId('quest-fail-btn').getAttribute('aria-pressed'), 'false')
     assert.equal(await voter.page.getByTestId('quest-waiting').count(), 0, '末位不应进入已出牌等待')
-    assert.equal(await voter.page.getByTestId('quest-hint').count(), 0, '不应出现出牌提示')
   } finally {
     await room.close()
   }
@@ -183,6 +182,7 @@ async function scenarioB(browser) {
     const host = players[0]
     // 先踢一名在线玩家，验证其回到首页、座位紧凑
     const onlineTarget = players[6]
+    await host.page.getByTestId(`seat-item-${onlineTarget.userId}`).click()
     await host.page.getByTestId(`kick-${onlineTarget.userId}`).click()
     await host.page.getByTestId(`kick-confirm-${onlineTarget.userId}`).click()
     await onlineTarget.page.getByTestId('create-room-btn').waitFor({ state: 'visible' })
@@ -198,6 +198,7 @@ async function scenarioB(browser) {
     assert.match(await host.page.getByTestId('offline-start-warning').textContent(), new RegExp(offlineTarget.label))
     assert.equal(await host.page.getByTestId('start-game-btn').isDisabled(), true, '有离线玩家时开始按钮应禁用')
 
+    await host.page.getByTestId(`seat-item-${offlineTarget.userId}`).click()
     await host.page.getByTestId(`kick-${offlineTarget.userId}`).click()
     await host.page.getByTestId(`kick-confirm-${offlineTarget.userId}`).waitFor({ state: 'visible' })
     await host.page.getByTestId(`kick-confirm-${offlineTarget.userId}`).click()
@@ -336,25 +337,25 @@ async function scenarioE(browser) {
       goodP.page.getByTestId('quest-panel').innerHTML(),
       evilP.page.getByTestId('quest-panel').innerHTML(),
     ])
-    assert.equal(goodHtml, evilHtml, '确认前好人与坏人看到的任务面板标记必须一致')
+    // 左右顺序每人每轮随机，与阵营无关，比较前先抹掉
+    const plain = (html) => html.replace(' flipped', ' ')
+    assert.equal(plain(goodHtml), plain(evilHtml), '确认前好人与坏人看到的任务面板标记必须一致')
     assert.equal(await goodP.page.getByTestId('error-banner').count(), 0, '仅选择失败未确认时不应出现 error-banner')
 
     await goodP.page.getByTestId('quest-confirm-btn').click()
-    await goodP.page.getByTestId('quest-hint').waitFor({ state: 'visible' })
-    const hint = await goodP.page.getByTestId('quest-hint').textContent()
-    assert(hint && !hint.includes('好人'), `提示文案不应暴露好人阵营：${hint}`)
+    // 只清掉选择：除此之外面板与确认前一致，不冒出任何好人专属的提示
+    await goodP.page.locator('[data-testid="quest-fail-btn"][aria-pressed="false"]').waitFor()
+    assert.equal(await goodP.page.getByTestId('quest-rule').textContent(), await evilP.page.getByTestId('quest-rule').textContent())
     assert.equal(await goodP.page.getByTestId('error-banner').count(), 0, '好人确认失败不应出现 error-banner')
     const mid = await getState(goodP.page)
     assert.equal(mid.game.my_quest_submitted, false, '好人失败牌不应提交')
     assert.equal(mid.game.can_play_quest, true, '好人仍可继续选牌')
     assert.equal(await goodP.page.getByTestId('quest-waiting').count(), 0)
-    assert.equal(await evilP.page.getByTestId('quest-hint').count(), 0, '坏人页面不应出现好人的本地提示')
 
     await goodP.page.getByTestId('quest-success-btn').click()
     await goodP.page.getByTestId('quest-confirm-btn').click()
     await goodP.page.getByTestId('quest-waiting').waitFor({ state: 'visible' })
     assert.equal((await getState(goodP.page)).game.my_quest_submitted, true, '随后出成功应正常提交')
-    assert.equal(await goodP.page.getByTestId('quest-hint').count(), 0)
     assert.equal(await goodP.page.getByTestId('error-banner').count(), 0)
   } finally {
     await room.close()
