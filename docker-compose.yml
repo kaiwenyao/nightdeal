@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: avalon-postgres
+    environment:
+      POSTGRES_USER: avalon
+      POSTGRES_PASSWORD: avalon_local_password
+      POSTGRES_DB: avalon
+    ports:
+      - "127.0.0.1:5432:5432" # 只允许本机访问，避免同一 Wi-Fi 的人直接查库看身份
+    volumes:
+      - avalon_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U avalon -d avalon"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  avalon_pgdata:

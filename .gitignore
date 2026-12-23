@@ -1,0 +1,9 @@
+node_modules/
+web/node_modules/
+web/dist/
+.pi/
+playwright-report/
+test-results/
+*.test
+avalon-server
+.env

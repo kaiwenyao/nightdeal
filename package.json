@@ -1,0 +1,12 @@
+{
+  "name": "avalon-local",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "e2e": "node e2e/simulate.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.1"
+  }
+}
