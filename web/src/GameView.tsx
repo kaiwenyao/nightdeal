@@ -24,13 +24,43 @@ export default function GameView({ me, room, game, connected, send }: {
   const [assassinPick, setAssassinPick] = useState('')
   const [confirmAbort, setConfirmAbort] = useState(false)
   const [showHistory, setShowHistory] = useState(true)
+  const [questPick, setQuestPick] = useState<boolean | null>(null)
+  const [questHint, setQuestHint] = useState('')
 
-  // 阶段或轮次切换时清空本地组队选择
+  // 阶段或轮次切换时清空本地选择
   const attempt = game.proposal?.attempt ?? game.reject_count
+  const phaseKey = `${game.phase}:${game.round}:${attempt}`
   useEffect(() => {
     setSelected([])
     setAssassinPick('')
+    setQuestPick(null)
+    setQuestHint('')
   }, [game.phase, game.round, attempt])
+
+  // 阶段/轮次/提案切换后的 500ms 内锁住一键不可逆操作，渲染期同步判定避免双击误触
+  const [cooldown, setCooldown] = useState(() => ({ key: phaseKey, until: Date.now() + 500 }))
+  if (cooldown.key !== phaseKey) {
+    setCooldown({ key: phaseKey, until: Date.now() + 500 })
+  }
+  const [, tickCooldown] = useState(0)
+  useEffect(() => {
+    const ms = cooldown.until - Date.now()
+    if (ms <= 0) return
+    const t = window.setTimeout(() => tickCooldown((n) => n + 1), ms + 20)
+    return () => window.clearTimeout(t)
+  }, [cooldown.until])
+  const actionLocked = Date.now() < cooldown.until
+
+  function confirmQuest() {
+    if (questPick === null) return
+    // 好人选失败时不发送，避免服务端报错横幅暴露阵营
+    if (!questPick && game.my_role.team === 'good') {
+      setQuestPick(null)
+      setQuestHint('这张牌现在不能出，请重新选择')
+      return
+    }
+    send({ type: 'play_quest_card', success: questPick })
+  }
 
   const playersById = useMemo(() => {
     const m: Record<string, GameState['players'][number]> = {}
@@ -233,8 +263,8 @@ export default function GameView({ me, room, game, connected, send }: {
           </div>
           {game.can_vote ? (
             <div className="vote-buttons mt">
-              <button type="button" className="vote-btn approve" data-testid="vote-approve-btn" onClick={() => send({ type: 'vote_team', approve: true })}>👍 赞成</button>
-              <button type="button" className="vote-btn reject" data-testid="vote-reject-btn" onClick={() => send({ type: 'vote_team', approve: false })}>👎 否决</button>
+              <button type="button" className="vote-btn approve" disabled={actionLocked} data-testid="vote-approve-btn" onClick={() => send({ type: 'vote_team', approve: true })}>👍 赞成</button>
+              <button type="button" className="vote-btn reject" disabled={actionLocked} data-testid="vote-reject-btn" onClick={() => send({ type: 'vote_team', approve: false })}>👎 否决</button>
             </div>
           ) : (
             <div className="waiting-banner mt" data-testid="vote-waiting">你已投票，等待其他人（{game.proposal.voted_count}/{game.players.length}）…</div>
@@ -254,12 +284,34 @@ export default function GameView({ me, room, game, connected, send }: {
           </div>
           {game.can_play_quest ? (
             <div className="mt">
-              <p className="small center-text muted">请独自点击你的选择（界面人人一样）：</p>
-              {/* 好人与坏人看到完全相同样式和数量的两个按钮；好人点失败由服务端拒绝并提示 */}
+              <p className="small center-text muted">请先选择，再点确认出牌（界面人人一样）：</p>
+              {/* 好人与坏人看到完全相同样式和数量的两个按钮；好人确认失败时本地温和提示 */}
               <div className="quest-buttons">
-                <button type="button" className="quest-btn" data-testid="quest-success-btn" onClick={() => send({ type: 'play_quest_card', success: true })}>成功</button>
-                <button type="button" className="quest-btn" data-testid="quest-fail-btn" onClick={() => send({ type: 'play_quest_card', success: false })}>失败</button>
+                <button
+                  type="button"
+                  className={`quest-btn ${questPick === true ? 'selected' : ''}`}
+                  aria-pressed={questPick === true}
+                  disabled={actionLocked}
+                  data-testid="quest-success-btn"
+                  onClick={() => { setQuestPick(true); setQuestHint('') }}
+                >成功</button>
+                <button
+                  type="button"
+                  className={`quest-btn ${questPick === false ? 'selected' : ''}`}
+                  aria-pressed={questPick === false}
+                  disabled={actionLocked}
+                  data-testid="quest-fail-btn"
+                  onClick={() => { setQuestPick(false); setQuestHint('') }}
+                >失败</button>
               </div>
+              <button
+                type="button"
+                className="primary big full quest-confirm-btn"
+                disabled={questPick === null || actionLocked}
+                data-testid="quest-confirm-btn"
+                onClick={confirmQuest}
+              >确认出牌</button>
+              {questHint && <p className="muted small center-text quest-hint" data-testid="quest-hint">{questHint}</p>}
             </div>
           ) : game.my_quest_submitted ? (
             <div className="waiting-banner mt" data-testid="quest-waiting">你已出过任务牌，等待其他队员出牌…</div>
@@ -284,7 +336,7 @@ export default function GameView({ me, room, game, connected, send }: {
                       type="button"
                       key={p.id}
                       className="pick-btn"
-                      disabled={!allowed}
+                      disabled={!allowed || actionLocked}
                       data-testid={`lady-inspect-${p.id}`}
                       onClick={() => send({ type: 'inspect_player', target_id: p.id })}
                     >
@@ -354,10 +406,11 @@ export default function GameView({ me, room, game, connected, send }: {
             ))}
           </div>
           {isHost ? (
-            <button type="button" className="primary big full mt" data-testid="back-lobby-btn" onClick={() => send({ type: 'back_to_lobby' })}>回到大厅 · 再来一局</button>
+            <button type="button" className="primary big full mt" disabled={actionLocked} data-testid="back-lobby-btn" onClick={() => send({ type: 'back_to_lobby' })}>回到大厅 · 再来一局</button>
           ) : (
-            <p className="muted small center-text mt">房主可点击“回到大厅”带大家开始下一局。</p>
+            <p className="muted small center-text mt">房主可点击“回到大厅”带大家开始下一局，你也可以直接离开房间。</p>
           )}
+          <button type="button" className="secondary full" disabled={actionLocked} data-testid="leave-finished-btn" onClick={() => send({ type: 'leave_room' })}>离开房间</button>
         </section>
       )}
 
@@ -377,8 +430,8 @@ export default function GameView({ me, room, game, connected, send }: {
                 第 {q.round} 轮任务：<strong>{q.success ? '成功' : '失败'}</strong>（{q.fail_count} 张失败票）
               </div>
             ))}
-            {(game.proposals_history || []).slice().reverse().map((p, i) => (
-              <details key={`p-${i}`} className="proposal-detail">
+            {(game.proposals_history || []).slice().reverse().map((p) => (
+              <details key={`p-${p.round}-${p.attempt}`} className="proposal-detail">
                 <summary>
                   第 {p.round} 轮第 {p.attempt} 次提案：{p.result === 'approved' ? '✅ 通过' : '❌ 否决'}（{p.approves} 票赞成 / {game.players.length} 人）
                 </summary>

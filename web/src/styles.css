@@ -106,7 +106,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .badge.red { background: var(--red-soft); color: #ff8a80; }
 
 .seat-list { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; }
-.seat-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #111b2f; border: 1px solid #263757; border-radius: 11px; }
+.seat-item { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; background: #111b2f; border: 1px solid #263757; border-radius: 11px; }
+.seat-ops { flex-shrink: 0; }
+.kick-confirm-row { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; width: 100%; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,0.1); }
 .seat-item.offline { opacity: 0.65; }
 .seat-item.drag-over { border-color: var(--gold); }
 .drag-handle { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; color: var(--muted); font-size: 20px; padding: 6px 4px; }
@@ -126,6 +128,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .switch.on { background: var(--gold-dark); }
 .switch.on .knob { left: 25px; background: #fff3d1; }
 .password-box { border-top: 1px dashed #33466e; padding-top: 4px; }
+.password-box button { white-space: nowrap; flex-shrink: 0; }
 
 .waiting-banner { padding: 14px; background: rgba(61,139,253,0.1); border: 1px dashed rgba(61,139,253,0.4); color: #b9d5ff; border-radius: 11px; text-align: center; font-size: 15px; }
 
@@ -172,6 +175,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .quest-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
 .quest-btn { padding: 22px 10px; font-size: 20px; border-radius: 12px; color: #f8ecd0; background: linear-gradient(135deg, #2b3b5e, #1e2b46); border: 1.5px solid #47608f; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
+.quest-btn.selected { border-color: var(--gold); background: rgba(232,184,92,0.17); box-shadow: 0 0 0 1px var(--gold); }
+.quest-confirm-btn { margin-top: 16px; }
+.quest-hint { margin-top: 8px; }
 
 .hold-card { user-select: none; -webkit-user-select: none; touch-action: manipulation; cursor: pointer; }
 .lady-private { background: rgba(232,184,92,0.09); border: 1px solid rgba(232,184,92,0.4); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
@@ -199,4 +205,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (max-width: 380px) {
   .room-code { font-size: 36px; }
   .avatar-grid { grid-template-columns: repeat(4, 1fr); }
+  .seat-item { gap: 6px; padding: 8px; }
+  .seat-item .drag-handle { padding: 4px 2px; }
+  .seat-ops .mini-btn { padding: 5px 7px; }
 }
