@@ -172,6 +172,7 @@ async function playCards(players, cardFor) {
     const ok = cardFor(p.userId)
     const btn = ok ? p.page.getByTestId('quest-success-btn') : p.page.getByTestId('quest-fail-btn')
     await btn.click()
+    await p.page.getByTestId('quest-confirm-btn').click()
   }))
 }
 
@@ -300,8 +301,10 @@ async function gameOne() {
         // 面对面防偷窥细节：好人也看到成功/失败两个同样式按钮，点失败提示不能出且不出牌
         const goodMember = players.find((p) => team.includes(p.userId))
         await goodMember.page.getByTestId('quest-fail-btn').click()
-        await goodMember.page.getByTestId('error-banner').waitFor()
-        assert.match(await goodMember.page.getByTestId('error-banner').textContent(), /好人只能出成功/)
+        await goodMember.page.getByTestId('quest-confirm-btn').click()
+        await goodMember.page.getByTestId('quest-hint').waitFor()
+        assert.doesNotMatch(await goodMember.page.getByTestId('quest-hint').textContent(), /好人/)
+        assert.equal(await goodMember.page.getByTestId('error-banner').count(), 0, '好人确认失败不应出现 error-banner')
         const stillUnplayed = await getState(goodMember.page)
         assert.equal(stillUnplayed.game.my_quest_submitted, false, '好人点失败不应成功出牌')
       }
