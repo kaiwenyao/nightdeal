@@ -56,6 +56,7 @@ export default function App() {
       return
     }
     clearSocketTimers()
+    setConnected(false)
     const old = wsRef.current
     wsRef.current = null
     if (old) {
@@ -67,10 +68,10 @@ export default function App() {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${proto}//${window.location.host}/ws`)
     wsRef.current = ws
-    // CONNECTING 卡死兜底
+    // CONNECTING 卡死兜底（弱网握手最长给 10s）
     connectTimerRef.current = window.setTimeout(() => {
       if (wsRef.current === ws && ws.readyState === WebSocket.CONNECTING) connect(true)
-    }, 5000)
+    }, 10000)
 
     ws.onopen = () => {
       if (wsRef.current !== ws) return
@@ -112,6 +113,11 @@ export default function App() {
     const ws = wsRef.current
     if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
       connectWS(true)
+      return
+    }
+    if (ws.readyState === WebSocket.CONNECTING) {
+      // 连接中不另设探测超时，避免缩短 10s 握手期限
+      clearTimer(probeTimerRef)
       return
     }
     if (ws.readyState === WebSocket.OPEN) {
@@ -181,8 +187,8 @@ export default function App() {
     }
     ws.send(JSON.stringify(obj))
     if ((obj as { type?: string })?.type !== 'ping') {
-      // 非 ping 操作 5s 内无任何服务端回应视为可能未送达；绝不自动重发
-      clearTimer(ackTimerRef)
+      // 非 ping 操作 5s 内无任何服务端回应视为可能未送达；连续点击不推迟计时，绝不自动重发
+      if (ackTimerRef.current !== null) return
       ackTimerRef.current = window.setTimeout(() => {
         ackTimerRef.current = null
         if (wsRef.current !== ws) return
