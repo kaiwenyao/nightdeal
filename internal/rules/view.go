@@ -168,7 +168,7 @@ func BuildGameView(g *Game, viewerID string, online func(string) bool) map[strin
 			"name":        RoleName(me.Role),
 			"team":        team,
 			"team_name":   teamName,
-			"description": RoleDescription(me.Role),
+			"description": RoleDescription(me.Role, g.Players),
 			"vision":      VisionFor(me.Role, viewerID, g.Players),
 		},
 	}

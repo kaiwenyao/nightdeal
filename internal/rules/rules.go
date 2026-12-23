@@ -178,11 +178,24 @@ func RoleName(r Role) string {
 	return string(r)
 }
 
-func RoleDescription(r Role) string {
+func hasRole(players []Player, r Role) bool {
+	for _, p := range players {
+		if p.Role == r {
+			return true
+		}
+	}
+	return false
+}
+
+// RoleDescription 返回角色说明；派西维尔的说明取决于本局有没有莫甘娜。
+func RoleDescription(r Role, players []Player) string {
 	switch r {
 	case RoleMerlin:
 		return "你知道除莫德雷德外所有坏人的身份，但要隐藏自己，避免被刺客认出。"
 	case RolePercival:
+		if !hasRole(players, RoleMorgana) {
+			return "本局没有莫甘娜，你看到的那个人就是梅林。"
+		}
 		return "你能看到梅林和莫甘娜两个人，但分不清谁是谁。"
 	case RoleLoyal:
 		return "亚瑟的忠臣，没有额外视野，用智慧找出坏人。"
@@ -589,6 +602,10 @@ type VisionEntry struct {
 // VisionFor 计算某角色能看到的其他玩家列表，绝不包含看不到的人。
 func VisionFor(role Role, viewerID string, players []Player) []VisionEntry {
 	out := []VisionEntry{}
+	percivalTag := "梅林"
+	if hasRole(players, RoleMorgana) {
+		percivalTag = "梅林或莫甘娜"
+	}
 	for _, p := range players {
 		if p.ID == viewerID {
 			continue
@@ -601,11 +618,11 @@ func VisionFor(role Role, viewerID string, players []Player) []VisionEntry {
 			}
 		case RolePercival:
 			if p.Role == RoleMerlin || p.Role == RoleMorgana {
-				tag = "梅林或莫甘娜"
+				tag = percivalTag
 			}
 		case RoleAssassin, RoleMorgana, RoleMinion, RoleMordred:
 			if !IsGood(p.Role) && p.Role != RoleOberon {
-				tag = "同伴 · " + RoleName(p.Role)
+				tag = "同伴" // 只告知是同伙，不透露具体角色
 			}
 		}
 		if tag != "" {

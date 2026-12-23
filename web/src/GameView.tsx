@@ -66,6 +66,7 @@ export default function GameView({ me, room, game, connected, send }: {
           <div className="col align-right">
             <span className="badge blue">第 {game.round} / 5 轮</span>
             <span className="small muted">队长：{nameOf(game.leader_id)}</span>
+            {game.lady && <span className="small muted" data-testid="lady-holder">🧚 仙女持有人：{nameOf(game.lady.holder_id)}</span>}
             <span className={`small ${game.reject_count >= 3 ? 'danger-text' : 'muted'}`}>本轮被否决：{game.reject_count} / 5</span>
           </div>
         </div>

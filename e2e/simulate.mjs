@@ -387,6 +387,11 @@ async function gameTwo() {
 
     // 第 2 轮：全好人队伍成功 -> 触发湖中仙女
     st = await getState(players[0].page)
+    // 非查验阶段，所有人的页面上也要能看到仙女在谁手里
+    const firstHolder = st.game.players.find((p) => p.id === st.game.lady.holder_id)
+    for (const p of players) {
+      assert((await p.page.getByTestId('lady-holder').textContent()).includes(firstHolder.nickname), '所有人应随时看到仙女持有人')
+    }
     await proposeAndVote(players, pickGoodTeam(st, roleByUid, st.game.team_size), () => true)
     await Promise.all(players.map((p) => waitPhase(p, 'quest')))
     await playCards(players, () => true)
