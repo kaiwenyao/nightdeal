@@ -21,7 +21,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const SessionCookie = "avalon_session"
+const (
+	SessionCookie = "avalon_session"
+	// apiOnlyHost 是小程序专用的接口域名，只提供 /api 与 /ws，不返回网页静态文件或 SPA 页面。
+	apiOnlyHost = "api.nightdeal.kaiwen.dev"
+)
 
 type Config struct {
 	HostTimeout    time.Duration // 房主离线多久转移，默认 30s
@@ -170,6 +174,10 @@ func (s *Server) Router() *gin.Engine {
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if strings.HasPrefix(p, "/api/") || p == "/ws" {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		if host, _, _ := strings.Cut(c.Request.Host, ":"); strings.EqualFold(host, apiOnlyHost) {
 			c.Status(http.StatusNotFound)
 			return
 		}
