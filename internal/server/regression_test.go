@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,36 @@ func newTestServer(t *testing.T, cfg Config) (*Server, *httptest.Server) {
 	ts := httptest.NewServer(s.Router())
 	t.Cleanup(ts.Close)
 	return s, ts
+}
+
+func TestAPIOnlyDomainDoesNotServeHTML(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>web</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router := New(nil, Config{StaticDir: dir}).Router()
+
+	for _, host := range []string{"api.nightdeal.kaiwen.dev", "api.nightdeal.kaiwen.dev:443"} {
+		for _, path := range []string{"/", "/index.html", "/assets/app.js", "/some/page"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = host
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("host=%s path=%s: got status %d, want 404", host, path, w.Code)
+			}
+		}
+	}
+
+	for _, host := range []string{"nightdeal.kaiwen.dev", "127.0.0.1:8080"} {
+		req := httptest.NewRequest(http.MethodGet, "/some/page", nil)
+		req.Host = host
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<html>web</html>") {
+			t.Fatalf("web host %s should still serve SPA, got %d %s", host, w.Code, w.Body.String())
+		}
+	}
 }
 
 func (u *tcUser) mustCreate(pw string) string {
